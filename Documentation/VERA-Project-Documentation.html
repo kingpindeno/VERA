@@ -1,0 +1,1216 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+@page {
+  size: A4;
+  margin: 20mm 18mm 18mm 18mm;
+  @bottom-center { content: counter(page); font-size: 9pt; color: #666; }
+}
+body {
+  font-family: "DejaVu Sans", "Noto Sans", sans-serif;
+  font-size: 10pt;
+  line-height: 1.5;
+  color: #202124;
+}
+h1 { font-size: 22pt; color: #4b2a83; margin-bottom: 4pt; }
+h2 { font-size: 15pt; color: #4b2a83; border-bottom: 1px solid #d8cce8; padding-bottom: 3pt; margin-top: 18pt; }
+h3 { font-size: 12pt; color: #333; margin-top: 12pt; }
+h4 { font-size: 10.5pt; }
+p { margin: 5pt 0; }
+table { border-collapse: collapse; width: 100%; margin: 8pt 0; font-size: 8.6pt; }
+th { background: #f0ebf7; text-align: left; }
+th, td { border: 1px solid #c9c2d6; padding: 4pt 5pt; vertical-align: top; }
+tr:nth-child(even) td { background: #faf9fc; }
+pre { background: #f6f5f8; border: 1px solid #ddd8e5; padding: 7pt; font-size: 7.6pt; white-space: pre-wrap; }
+code { font-family: "DejaVu Sans Mono", monospace; font-size: 8.5pt; }
+li { margin: 2pt 0; }
+a { color: #4b2a83; }
+</style></head><body><h1 id="vera-vulnerability-evidence-report-automation">VERA — Vulnerability Evidence &amp; Report Automation</h1>
+<h3 id="autonomous-vulnerability-scanning-with-report-generation-and-email-delivery">Autonomous vulnerability scanning with report generation and email delivery</h3>
+<h2 id="final-year-project-documentation">Final Year Project Documentation</h2>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Project name</td>
+<td>VERA — Vulnerability Evidence &amp; Report Automation</td>
+</tr>
+<tr>
+<td>Document</td>
+<td>Full project documentation (system + implementation + user guide + evaluation plan)</td>
+</tr>
+<tr>
+<td>Based on</td>
+<td>ARTEX — self-hosted, LLM-driven penetration testing platform (<code>github.com/Autumn-27/artex</code>)</td>
+</tr>
+<tr>
+<td>Upstream project</td>
+<td><code>github.com/BaaRai/ARTEX</code>, release line v0.7.0, <code>[Unreleased]</code> development state</td>
+</tr>
+<tr>
+<td>Project theme</td>
+<td>A system that scans for vulnerabilities, writes a report, and sends it by email</td>
+</tr>
+<tr>
+<td>Date</td>
+<td>2 December 2026</td>
+</tr>
+<tr>
+<td>Workspace</td>
+<td><code>~/Desktop/VERA Project/VERA</code> (original working copy: <code>~/Documents/AutonomousAi/ARTEX-main</code>)</td>
+</tr>
+<tr>
+<td>Status</td>
+<td>Implementation complete; unit and integration tests passing</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="table-of-contents">Table of contents</h2>
+<ol>
+<li><a href="#1-abstract">Abstract</a></li>
+<li><a href="#2-introduction">Introduction</a></li>
+<li><a href="#3-requirements-analysis">Requirements analysis</a></li>
+<li><a href="#4-technology-background">Technology background</a></li>
+<li><a href="#5-system-architecture">System architecture</a></li>
+<li><a href="#6-repository-and-technology-map">Repository and technology map</a></li>
+<li><a href="#7-the-implemented-contribution-scan--report--email">The implemented contribution: scan → report → email</a></li>
+<li><a href="#8-data-model">Data model</a></li>
+<li><a href="#9-api-reference">API reference</a></li>
+<li><a href="#10-installation-and-configuration">Installation and configuration</a></li>
+<li><a href="#11-user-guide">User guide</a></li>
+<li><a href="#12-source-index-of-changes">Source index of changes</a></li>
+<li><a href="#13-testing-and-verification">Testing and verification</a></li>
+<li><a href="#14-evaluation-plan-for-the-final-year-project">Evaluation plan for the final year project</a></li>
+<li><a href="#15-security-considerations">Security considerations</a></li>
+<li><a href="#16-limitations-and-future-work">Limitations and future work</a></li>
+<li><a href="#17-conclusion">Conclusion</a></li>
+<li><a href="#18-references">References</a></li>
+<li><a href="#appendix-a--glossary">Appendix A — Glossary</a></li>
+<li><a href="#appendix-b--quick-command-reference">Appendix B — Quick command reference</a></li>
+</ol>
+<hr />
+<h2 id="1-abstract">1. Abstract</h2>
+<p>ARTEX is a self-hosted, multi-agent offensive security platform. A planner decomposes a testing goal into intents, workers execute those intents with real security tools, and every result is written into two linked graphs: an <strong>asset graph</strong> describing what exists, and an <strong>exploration graph</strong> describing what was tried and why. Findings are bound to captured HTTP traffic so that a reported vulnerability carries its own evidence.</p>
+<p>VERA is built on ARTEX and completes the deliverable pipeline that a penetration test needs: <strong>scan → report → email</strong>. The platform already performed the first two steps (scanning and Markdown report rendering) and already contained an SMTP notification channel, but it never emailed the report — notifications were per-finding alert messages only. The work documented here closes that gap: when a task finishes successfully, the same Markdown report served by the UI is rendered once, frozen as a point-in-time artifact, and delivered by email as an attachment through ARTEX's existing notification delivery engine. That engine supplies rate limiting, retry with backoff, and a queryable delivery history. A new setting and a switch on the Notifications page let an operator control the behaviour.</p>
+<p>The result is a demonstrable end-to-end system suitable for a final year project: VERA is an autonomous scanner that produces an evidence-backed report and mails it to stakeholders without manual intervention.</p>
+<hr />
+<h2 id="2-introduction">2. Introduction</h2>
+<h3 id="21-background">2.1 Background</h3>
+<p>Manual penetration testing is slow, expensive, and hard to reproduce. Automated scanners are faster but traditionally produce flat lists of alerts with weak provenance. Large language model agents can plan and adapt, but an agent that merely writes prose about a target is not a security test — it must run real tools, observe real responses, and keep the evidence that justifies each claim.</p>
+<p>ARTEX was designed around that requirement. Its tagline, <em>"autonomous penetration testing that keeps its receipts"</em>, reflects the central design decision: a finding is not just a sentence, it is a node anchored to assets and to a captured request/response pair.</p>
+<h3 id="22-problem-statement">2.2 Problem statement</h3>
+<p>A security scan is only useful when its results reach the people who can act on them. In the base ARTEX system:</p>
+<ul>
+<li>scanning works (planner/workers, real tools, recording proxy);</li>
+<li>a Markdown report can be downloaded on demand from <code>GET /api/report?task=&lt;id&gt;</code>;</li>
+<li>email notifications exist, but only as per-finding alert cards with a detail link.</li>
+</ul>
+<p>There is no automatic hand-off from a completed scan to a delivered report. An operator must notice that the task finished, open the UI, download the report, and attach it to an email manually. That is exactly the gap this project addresses.</p>
+<h3 id="23-aim-and-objectives">2.3 Aim and objectives</h3>
+<p><strong>Aim.</strong> Use ARTEX as the base of a system that scans a target for vulnerabilities, produces a written report, and sends that report by email automatically.</p>
+<p><strong>Objectives.</strong></p>
+<ol>
+<li>Understand the ARTEX architecture, its dual-graph model, and its notification subsystem.</li>
+<li>Reuse the existing report renderer so the emailed report and the downloaded report are identical.</li>
+<li>Detect successful task completion in every completion path (planner, goalless frontier, timeout settlement).</li>
+<li>Introduce a report delivery event that survives through the existing delivery engine with retries and history.</li>
+<li>Extend the SMTP channel to carry the report as a MIME attachment.</li>
+<li>Add configuration (global setting + UI switch) and documentation.</li>
+<li>Add automated tests and define an evaluation plan for the final year project.</li>
+</ol>
+<h3 id="24-scope">2.4 Scope</h3>
+<p><strong>In scope:</strong> autonomous scanning with the installed toolchain; evidence-backed findings; Markdown report rendering; automatic email delivery of the final report; notification filtering and configuration; delivery history; tests and documentation.</p>
+<p><strong>Out of scope (for now):</strong> PDF rendering, per-task recipient lists, scheduled recurring scans, custom report templates, and a separate mobile client. These are listed under future work.</p>
+<h3 id="25-report-structure">2.5 Report structure</h3>
+<p>This document covers the whole system, not only the new feature, so it can serve as the project's reference manual: architecture and data model (§5, §8), configuration and operation (§10, §11), the implementation of the new pipeline (§7, §12), verification (§13), and a plan for evaluating the project experimentally (§14).</p>
+<hr />
+<h2 id="3-requirements-analysis">3. Requirements analysis</h2>
+<h3 id="31-functional-requirements">3.1 Functional requirements</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>Source</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>FR-01</td>
+<td>The system shall accept a goal describing an in-scope target and decompose it into executable intents.</td>
+<td>Base ARTEX</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-02</td>
+<td>Workers shall execute real tools (shell, HTTP, scanners) against in-scope assets and record observations.</td>
+<td>Base ARTEX</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-03</td>
+<td>Every finding shall carry severity, class, confidence, proof level, and bound evidence.</td>
+<td>Base ARTEX</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-04</td>
+<td>The system shall render a Markdown report from the task's findings, asset counts, and coverage ledger.</td>
+<td>Base ARTEX</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-05</td>
+<td>The system shall detect successful task completion and trigger exactly one report delivery per task.</td>
+<td>This project</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-06</td>
+<td>The report shall be emailed with a short summary body and the full report attached as a Markdown file.</td>
+<td>This project</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-07</td>
+<td>Report delivery shall respect the master notification switch and a dedicated report-email switch.</td>
+<td>This project</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-08</td>
+<td>A channel's task filter shall still apply to report events; severity and vulnerability-class filters shall not silently drop them.</td>
+<td>This project</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-09</td>
+<td>Delivery failures shall be retried with backoff and recorded in the delivery history.</td>
+<td>Base ARTEX + integration</td>
+<td>Met</td>
+</tr>
+<tr>
+<td>FR-10</td>
+<td>An operator shall be able to enable/disable report emails from the Notifications page.</td>
+<td>This project</td>
+<td>Met</td>
+</tr>
+</tbody>
+</table>
+<h3 id="32-non-functional-requirements">3.2 Non-functional requirements</h3>
+<table>
+<thead>
+<tr>
+<th>ID</th>
+<th>Requirement</th>
+<th>How it is met</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NFR-01</td>
+<td>Self-hosted, single binary</td>
+<td>Go binary with embedded Next.js UI (<code>-tags embedui</code>); PostgreSQL is the only external dependency.</td>
+</tr>
+<tr>
+<td>NFR-02</td>
+<td>Credentials never in logs or plaintext</td>
+<td>AES-256-GCM sealed secrets with per-column AAD; redacted DSN in the boot snapshot; masked config readback.</td>
+</tr>
+<tr>
+<td>NFR-03</td>
+<td>Autonomous actions constrained</td>
+<td>Scope gates, approval gate with argv-prefix rules, dial-time pinning, budgets, noise governor.</td>
+</tr>
+<tr>
+<td>NFR-04</td>
+<td>Tool output treated as data</td>
+<td>Nonce-tagged untrusted-output boundary (on by default).</td>
+</tr>
+<tr>
+<td>NFR-05</td>
+<td>Delivery reliability</td>
+<td>Lease-based claiming, 3 attempts, exponential backoff, permanent-failure classification.</td>
+</tr>
+<tr>
+<td>NFR-06</td>
+<td>Report fidelity</td>
+<td>One renderer shared by download and email; Markdown frozen in the event at completion time.</td>
+</tr>
+<tr>
+<td>NFR-07</td>
+<td>Testability</td>
+<td>Leaf <code>notify</code> package with no DB/server dependencies; pure snapshot builder; 4 new test files.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="33-actors-and-use-cases">3.3 Actors and use cases</h3>
+<ul>
+<li><strong>Operator / security engineer</strong> — configures LLM profiles, scope, approval rules and email channels; creates tasks; reviews findings; downloads reports.</li>
+<li><strong>Planner agent</strong> — judges goals, dispatches intents, proves goals and thereby completes the task.</li>
+<li><strong>Worker agents</strong> — claim one intent each, run tools, write facts, assets, and findings.</li>
+<li><strong>Notifier</strong> — background goroutine that fans out events and delivers messages every 3 seconds.</li>
+<li><strong>Recipient</strong> — receives the emailed report; does not need an ARTEX account.</li>
+</ul>
+<p>Primary use case: <em>operator creates a scan task → agents perform the test → task completes → report is emailed → operator verifies delivery in the UI.</em></p>
+<hr />
+<h2 id="4-technology-background">4. Technology background</h2>
+<h3 id="41-agentic-security-testing">4.1 Agentic security testing</h3>
+<p>ARTEX uses a role-based agent design. <code>goals</code> writes the goal and operation constraints; <code>planner</code> reads the exploration graph and decides what to do next; <code>worker</code> executes exactly one intent; <code>retester</code> re-runs a finding to check whether it is fixed; <code>mainagent</code> handles operator chat; and <code>orchestration</code> manages tasks at a higher level. A per-task "todolist" retains multi-step attack chains across planner wake-ups, and workers can search each other's traces for observations that never became formal facts.</p>
+<h3 id="42-evidence-driven-findings">4.2 Evidence-driven findings</h3>
+<p>A finding is not accepted merely because a model claims it. <code>prove_goal</code> refuses a finding unless it has a server-verified bound traffic reference whose host matches the finding's asset (non-HTTP goals need an observed <code>tool_output</code> fact). The recording MITM proxy captures the request/response, and the browser extension can capture authenticated sessions into the same traffic store. The report renderer prints the proof level, verification state, evidence quotes, and PoC for each finding.</p>
+<h3 id="43-notification-systems">4.3 Notification systems</h3>
+<p>The notification subsystem is deliberately layered. The <code>notify</code> package is a leaf that depends only on the standard library; it knows neither PostgreSQL nor the server. Channel configuration is a JSONB map, and content is a <code>notify.Message</code>. The server's <code>Notifier</code> owns the database-facing work: fan-out, claiming, rendering, sending, and state transitions. Channels are stateless and concurrency-safe, with credentials always passed in per call.</p>
+<p>Supported channel kinds: <code>dingtalk</code>, <code>feishu</code>, <code>wecom</code>, <code>webhook</code>, <code>telegram</code>, and <code>email</code>. Events: <code>finding_created</code>, <code>finding_status_changed</code>, and the new <code>task_report</code>.</p>
+<hr />
+<h2 id="5-system-architecture">5. System architecture</h2>
+<h3 id="51-high-level-components">5.1 High-level components</h3>
+<pre><code>                         ┌─────────────────────────┐
+   Operator ──HTTPS─────▶│ Next.js UI (embedded)   │
+                         │  system/notify page     │
+                         └────────────┬────────────┘
+                                      │ JSON API :8787
+   Browser extension ──traffic ingest┤
+                                      ▼
+   ┌──────────────────────────────────────────────────────────────┐
+   │                    Go server (server/)                        │
+   │  HTTP mux (278 routes) · Manager · Engine · Notifier          │
+   └──────┬───────────────┬────────────────┬───────────────────────┘
+          │               │                │
+          ▼               ▼                ▼
+   ┌────────────┐  ┌──────────────┐  ┌──────────────────────┐
+   │ agent/     │  │ traffic/     │  │ notify/ + intercept/  │
+   │ planner,   │  │ MITM proxy   │  │ approvals, egress,    │
+   │ workers    │  │ :8788        │  │ delivery adapters     │
+   └─────┬──────┘  └──────┬───────┘  └──────────┬───────────┘
+         │                │                     │
+         └────────────────┼─────────────────────┘
+                          ▼
+              ┌───────────────────────┐
+              │ PostgreSQL (db/)      │
+              │ asset graph +         │
+              │ exploration graph +   │
+              │ notifications         │
+              └───────────────────────┘
+</code></pre>
+<h3 id="52-dual-graph-model">5.2 Dual-graph model</h3>
+<table>
+<thead>
+<tr>
+<th>Graph</th>
+<th>Question it answers</th>
+<th>Main tables</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Asset graph (shared)</td>
+<td><em>What exists?</em></td>
+<td><code>companies</code>, <code>company_scope</code>, <code>assets</code>, <code>task_scope</code></td>
+<td><code>db/assets.go</code>, <code>db/companies.go</code>, <code>db/company_scope.go</code>, <code>db/task_assets.go</code></td>
+</tr>
+<tr>
+<td>Exploration graph (per task)</td>
+<td><em>What was tried, with what result and why?</em></td>
+<td><code>explorations</code>, <code>exploration_nodes</code>, <code>exploration_edges</code>, <code>activity</code>, <code>coverage_ledger</code></td>
+<td><code>db/exploration.go</code>, <code>db/coverage_ledger.go</code></td>
+</tr>
+</tbody>
+</table>
+<p>Anchors (<code>exploration_anchors</code>, <code>finding_assets</code>) tie findings to the assets that justify them and power the asset coverage graph. Traffic snapshots are archived separately (<code>traffic_evidence_snapshots</code>, <code>finding_traffic_bindings</code>).</p>
+<p>Node kinds include <code>goal</code>, <code>intent</code>, <code>fact</code>, <code>finding</code>, and <code>hint</code>; edges are <code>spawns</code>, <code>derived_from</code>, <code>yields</code>, and <code>proves</code>.</p>
+<h3 id="53-engine-loop">5.3 Engine loop</h3>
+<pre><code>graph change ─▶ debounce ─▶ planner wakes
+                              │ reads graph overview, coverage, scope
+                              │ dispatches 0..N intents
+                              ▼
+                         frontier queue
+                              │ worker claims one intent
+                              ▼
+            worker ─▶ real tool (Bash / HTTP / MITM proxy)
+                              │ writes fact / asset / finding + activity
+                              ▼
+                       graphs change ─▶ planner wakes again
+                              │
+                       prove_goal on last goal
+                              ▼
+                       task status = done
+                              │
+                       report queued by email  ◀── this project
+</code></pre>
+<p>Most wake-ups dispatch zero intents: "no new direction" means the current work is already advancing the goal. The loop ends when <code>prove_goal</code> marks the last goal met; the system then sets the task status to <code>done</code>, cancels in-flight workers, and — with this project — queues the final report.</p>
+<h3 id="54-safety-and-control-boundaries">5.4 Safety and control boundaries</h3>
+<table>
+<thead>
+<tr>
+<th>Boundary</th>
+<th>Implementation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tool output → model</td>
+<td>Nonce-tagged markers around tool results (<code>ARTEX_UNTRUSTED_BOUNDARY</code>, on by default).</td>
+</tr>
+<tr>
+<td>Command → host</td>
+<td>Allow rules match one simple command with an exact argv prefix; pipelines, wrappers, substitutions and redirections do not inherit an allow.</td>
+</tr>
+<tr>
+<td>URL → network</td>
+<td>Target gate + <code>PinnedDialer</code> + <code>RedirectCheck</code>: scope is re-evaluated against fresh DNS at dial time.</td>
+</tr>
+<tr>
+<td>Secrets → disk/log</td>
+<td>AES-256-GCM with per-column AAD; JWT keys in the key directory, never in the browsable data directory.</td>
+</tr>
+<tr>
+<td>Approval → audit</td>
+<td>Every decision records approver, source, and decision; queryable through <code>/api/intercept/history</code>.</td>
+</tr>
+</tbody>
+</table>
+<p>Additional brakes: token/turn budgets per task and per intent, a target noise governor (<code>quiet</code>/<code>balanced</code>/<code>aggressive</code>), and human-in-the-loop approval rules.</p>
+<hr />
+<h2 id="6-repository-and-technology-map">6. Repository and technology map</h2>
+<h3 id="61-packages">6.1 Packages</h3>
+<table>
+<thead>
+<tr>
+<th>Package</th>
+<th>Responsibility</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>cmd/artex</code></td>
+<td>Entry point: flags, config snapshot, privilege drop, signal handling, graceful drain</td>
+</tr>
+<tr>
+<td><code>config</code></td>
+<td>Resolve config file and environment; <code>Path</code>, <code>Load</code>, <code>PostgresDSN</code>, <code>SkillDir</code>, <code>KeyDir</code>, <code>Redact</code></td>
+</tr>
+<tr>
+<td><code>db</code></td>
+<td>All persistence; idempotent <code>schema.sql</code> plus numbered migrations</td>
+</tr>
+<tr>
+<td><code>agent</code></td>
+<td>LLM roles, tools, tool catalog, prompts, findings workflow, budgets</td>
+</tr>
+<tr>
+<td><code>server</code></td>
+<td>HTTP API (~278 routes), <code>Manager</code>, <code>Engine</code>, <code>Notifier</code>, JWT auth, SSE broadcast</td>
+</tr>
+<tr>
+<td><code>traffic</code></td>
+<td>Recording MITM proxy (<code>go-mitmproxy</code>), replay, rewrite rules, body archive</td>
+</tr>
+<tr>
+<td><code>evidence</code></td>
+<td>Persisted request/response snapshots used by findings</td>
+</tr>
+<tr>
+<td><code>intercept</code> / <code>guard</code></td>
+<td>Approval gate, argv grammar, target gate, hook wiring</td>
+</tr>
+<tr>
+<td><code>egress</code></td>
+<td>Per-host token bucket, jitter, concurrency caps, 429/503 backoff</td>
+</tr>
+<tr>
+<td><code>llmpool</code> / <code>llmrec</code></td>
+<td>Provider rotation/failover, usage and raw wire capture</td>
+</tr>
+<tr>
+<td><code>mcphttp</code></td>
+<td>HTTP/SSE MCP client</td>
+</tr>
+<tr>
+<td><code>notify</code></td>
+<td>Email and IM channel adapters (leaf package)</td>
+</tr>
+<tr>
+<td><code>report</code></td>
+<td>Markdown, CSV and JSON rendering of findings</td>
+</tr>
+<tr>
+<td><code>sidequestion</code></td>
+<td>Ask the operator mid-run and suspend the intent until answered</td>
+</tr>
+<tr>
+<td><code>skills/</code></td>
+<td>Markdown playbooks loaded at runtime</td>
+</tr>
+<tr>
+<td><code>web/</code></td>
+<td>Next.js 16 / React 19 frontend, embedded with <code>go:embed</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="62-technology-stack">6.2 Technology stack</h3>
+<ul>
+<li><strong>Backend:</strong> Go 1.26.11; <code>pgx/v5</code>, <code>modernc.org/sqlite</code>, <code>go-mitmproxy</code>, <code>mvdan.cc/sh/v3</code>, AWS SDK v2 (S3 archives), <code>golang-jwt/jwt/v5</code>, Norma agent runtime.</li>
+<li><strong>Frontend:</strong> Next.js 16, React 19, shadcn/ui, Tailwind CSS.</li>
+<li><strong>Database:</strong> PostgreSQL; idempotent schema plus SHA-256-recorded migrations.</li>
+<li><strong>LLM providers:</strong> Anthropic, OpenAI, OpenAI-compatible relays, keyless Ollama; multi-profile rotation and failover.</li>
+<li><strong>Scanner toolchain in the image:</strong> <code>nmap</code>, <code>nuclei</code>, <code>httpx</code>, <code>katana</code>, <code>ffuf</code>, <code>dalfox</code>, <code>sqlmap</code>, <code>ripgrep</code>, <code>curl</code>, <code>npm</code>, and built-in skills (<code>api-recon</code>, <code>api-security</code>, <code>bbot-recon</code>, <code>codeaudit</code>, <code>patch-diff</code>, <code>playwright-cli</code>, <code>rea</code>, <code>scopesentry</code>, <code>third-party-code-review</code>).</li>
+<li><strong>Ports:</strong> <code>8787</code> (UI + API), <code>8788</code> (recording proxy).</li>
+</ul>
+<hr />
+<h2 id="7-the-implemented-contribution-scan-report-email">7. The implemented contribution: scan → report → email</h2>
+<h3 id="71-pipeline-overview">7.1 Pipeline overview</h3>
+<pre><code>task settles into &quot;done&quot;
+        │
+        ├─ Manager.queueReportEmailOnCompletion(taskID, status)
+        │      ├─ guards: status == done, PG present, both switches on
+        │      ├─ idempotence: NotificationReportEventExists(taskID)
+        │      ├─ Manager.reportMarkdown(t) ──▶ same renderer as GET /api/report
+        │      └─ DB.AddNotificationEvent(kind=&quot;task_report&quot;, finding_id=0, snapshot)
+        │
+        ├─ Notifier.step() every 3 s
+        │      ├─ FanOutPendingEvents ──▶ one delivery per eligible channel
+        │      ├─ stepReports ──▶ ClaimReportDeliveries (any channel mode)
+        │      └─ renderReport ──▶ Message{Subject, BodyText, Attachments}
+        │
+        └─ emailChannel.SendReport ──▶ SMTP with multipart/mixed MIME
+               └─ delivery state: sent / retry with backoff / failed
+</code></pre>
+<h3 id="72-shared-report-renderer">7.2 Shared report renderer</h3>
+<p>The original <code>getReport</code> handler assembled the report inline. That data assembly was moved to <code>Manager.reportMarkdown(t *Task) (string, int, error)</code> in <code>server/report_build.go</code>, and the HTTP handler now calls it. This guarantees that the emailed report is byte-for-byte what the UI would have downloaded at the same moment.</p>
+<p>The builder gathers:</p>
+<ul>
+<li>confirmed finding nodes (<code>db.KindFinding</code>, max 1000);</li>
+<li>asset counts by type (<code>root_domain</code>, <code>ip</code>, <code>subdomain</code>, <code>app</code>, <code>service</code>, <code>endpoint</code>);</li>
+<li>the coverage ledger when the task's coverage feature is enabled;</li>
+<li>the standalone finding-quality rows keyed by node ID.</li>
+</ul>
+<p>A failed quality lookup is an error, never an empty map — collapsing a database error into "not assessed" would turn a fault into a claim about a finding. Other best-effort reads keep the original degradation behaviour.</p>
+<h3 id="73-completion-hook">7.3 Completion hook</h3>
+<p><code>Manager.SetTaskStatus</code> and <code>Manager.SetTaskStatusGuarded</code> now call <code>queueReportEmailOnCompletion(n, status)</code> after terminal status is persisted. Hooking both setters covers every completion path:</p>
+<ul>
+<li>planner judges all goals met (<code>server/engine.go</code>);</li>
+<li>goalless task whose frontier drained;</li>
+<li>timeout settlement (<code>server/engine_timeout.go</code>).</li>
+</ul>
+<p>The hook only acts for <code>status == "done"</code>. It is best-effort: a notification failure never turns a finished task into a failed one.</p>
+<h3 id="74-event-model-and-idempotence">7.4 Event model and idempotence</h3>
+<p><code>notify.EventTaskReport = "task_report"</code> joins the two existing event kinds. The event uses <code>finding_id = 0</code> because a report is not a finding; its snapshot carries <code>task_id</code>, a short summary, the report title, filename, and the full rendered Markdown.</p>
+<pre><code class="language-go">func (d *DB) NotificationReportEventExists(ctx context.Context, taskID int64) (bool, error) {
+    var exists bool
+    err := d.QueryRowContext(ctx, `SELECT EXISTS (
+      SELECT 1 FROM notification_events
+      WHERE kind = $1 AND snapshot-&gt;&gt;'task_id' = $2
+    )`, notify.EventTaskReport, strconv.FormatInt(taskID, 10)).Scan(&amp;exists)
+    return exists, err
+}
+</code></pre>
+<p>This database-side guard keeps the "one report per completed task" promise across restarts and repeated settlement paths; a process-local boolean would not.</p>
+<h3 id="75-filtering-rules">7.5 Filtering rules</h3>
+<p>A report is not a vulnerability, so <code>min_severity</code>, <code>vulnclass_include</code>, <code>vulnclass_exclude</code>, and <code>on_status_change</code> must not silently swallow it. <code>notify.Match</code> therefore has a report-only branch:</p>
+<pre><code class="language-go">if s.Kind == EventTaskReport {
+    return len(f.TaskIDs) == 0 || slices.Contains(f.TaskIDs, s.TaskID)
+}
+</code></pre>
+<p>The <code>task_ids</code> filter still applies, so a channel scoped to task A never receives task B's report. Fan-out additionally skips channel kinds that cannot carry an attachment (<code>notify.CanDeliverReport</code>), avoiding failed history rows for chat webhooks.</p>
+<h3 id="76-delivery-engine-integration">7.6 Delivery engine integration</h3>
+<p><code>db.ClaimReportDeliveries</code> claims report rows regardless of channel mode (realtime or digest): a report is always one self-contained email. The ordinary realtime and digest claims now exclude <code>task_report</code> rows, so the same row cannot be claimed twice in one tick.</p>
+<p><code>Notifier.step</code> takes the channel's token allowance once, spends report deliveries first, and passes the remainder to the normal finding path. In digest mode a report uses the tick's single token and the digest waits for the next tick.</p>
+<p><code>Notifier.renderReport</code> converts the snapshot into:</p>
+<table>
+<thead>
+<tr>
+<th>Message field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Items</code></td>
+<td>one item (keeps the <code>Channel.Send</code> delivered-count contract)</td>
+</tr>
+<tr>
+<td><code>Subject</code></td>
+<td><code>Penetration Test Report — &lt;task title&gt;</code></td>
+</tr>
+<tr>
+<td><code>BodyText</code></td>
+<td>short summary with finding count, generation time, attachment name</td>
+</tr>
+<tr>
+<td><code>Attachments</code></td>
+<td><code>artex-report-task-&lt;id&gt;.md</code>, <code>text/markdown; charset=utf-8</code>, raw Markdown bytes</td>
+</tr>
+<tr>
+<td><code>HomeURL</code></td>
+<td>configured public base URL</td>
+</tr>
+</tbody>
+</table>
+<h3 id="77-mime-construction">7.7 MIME construction</h3>
+<p><code>notify.Message</code> gains <code>Subject</code>, <code>BodyText</code>, and <code>Attachments</code>. <code>buildEmailMessage</code> keeps its original single-part <code>text/html</code> output when none of those fields are set, so existing finding notifications are unchanged. Report messages get <code>multipart/mixed</code>:</p>
+<pre><code>From / To / Date / Message-ID / Subject / MIME-Version
+Content-Type: multipart/mixed; boundary=&quot;artex-report-...&quot;
+  --boundary
+  Content-Type: text/plain; charset=&quot;UTF-8&quot;        ← short summary
+  Content-Transfer-Encoding: base64
+  --boundary
+  Content-Type: text/markdown; charset=&quot;UTF-8&quot;     ← full report
+  Content-Disposition: attachment; filename=&quot;artex-report-task-42.md&quot;
+  Content-Transfer-Encoding: base64
+  --boundary--
+</code></pre>
+<p>Every part is base64-wrapped at 76 characters (SMTP line limit, no dot-stuffing). Filenames are sanitized against header injection; subject line breaks are rejected; attachments over 25 MiB are refused as permanent failures.</p>
+<p><code>emailChannel.SendReport</code> implements the new optional <code>notify.ReportSender</code> interface. It calls the same <code>Send</code> method, so SMTP auth, STARTTLS/implicit TLS, and the internal-address dial guard are unchanged.</p>
+<h3 id="78-configuration-and-ui">7.8 Configuration and UI</h3>
+<table>
+<thead>
+<tr>
+<th>Setting key</th>
+<th>Default</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>notify_enabled</code></td>
+<td><code>true</code></td>
+<td>Master kill switch for all notification delivery</td>
+</tr>
+<tr>
+<td><code>notify_report_email_enabled</code></td>
+<td><code>true</code></td>
+<td>Enables completion-report emails without disabling finding alerts</td>
+</tr>
+<tr>
+<td><code>notify_public_base_url</code></td>
+<td>empty</td>
+<td>Backlink base URL used by finding notifications</td>
+</tr>
+</tbody>
+</table>
+<p>The settings appear in <code>GET/PUT /api/settings</code>; the <strong>System → Notifications</strong> page has a new <strong>Email report on completion</strong> switch in Global settings. The Notifications page is also where the SMTP channel itself is configured.</p>
+<h3 id="79-failure-handling-summary">7.9 Failure handling summary</h3>
+<table>
+<thead>
+<tr>
+<th>Failure</th>
+<th>Behaviour</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Report generation error</td>
+<td>Logged; no event written; task remains <code>done</code></td>
+</tr>
+<tr>
+<td>No capable channel</td>
+<td>No delivery row created; nothing appears in history</td>
+</tr>
+<tr>
+<td>SMTP 4xx / network error</td>
+<td>Retry after 1 s, 5 s, 30 s (max 3 attempts)</td>
+</tr>
+<tr>
+<td>SMTP 5xx / bad config / oversized attachment</td>
+<td>Permanent failure, no retry</td>
+</tr>
+<tr>
+<td>Broken snapshot</td>
+<td>Marked failed immediately; retry cannot help</td>
+</tr>
+<tr>
+<td>Duplicate completion</td>
+<td>Database guard prevents a second report event</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="8-data-model">8. Data model</h2>
+<p>Key tables used by this project (from <code>db/schema.sql</code>, 59 tables total):</p>
+<table>
+<thead>
+<tr>
+<th>Table</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tasks</code></td>
+<td>Task goal, description, lifecycle status, timestamps, end reason</td>
+</tr>
+<tr>
+<td><code>explorations</code>, <code>exploration_nodes</code>, <code>exploration_edges</code></td>
+<td>Per-task reasoning graph</td>
+</tr>
+<tr>
+<td><code>assets</code>, <code>companies</code>, <code>company_scope</code>, <code>task_scope</code></td>
+<td>Shared asset graph and scope</td>
+</tr>
+<tr>
+<td><code>findings</code></td>
+<td>Standalone finding rows with quality, verification and status workflow</td>
+</tr>
+<tr>
+<td><code>finding_traffic_bindings</code>, <code>traffic_evidence_snapshots</code></td>
+<td>Evidence bound to findings</td>
+</tr>
+<tr>
+<td><code>coverage_ledger</code></td>
+<td>Asset test coverage entries and gaps</td>
+</tr>
+<tr>
+<td><code>settings</code></td>
+<td>Global key-value settings (including the two notification switches)</td>
+</tr>
+<tr>
+<td><code>notification_channels</code></td>
+<td>Channel kind, mode, JSONB config/filter, rate limit, enabled flag</td>
+</tr>
+<tr>
+<td><code>notification_events</code></td>
+<td>Event kind, finding ID, snapshot, fan-out marker</td>
+</tr>
+<tr>
+<td><code>notification_deliveries</code></td>
+<td>One event × one channel; state, attempts, next attempt, lease, errors</td>
+</tr>
+</tbody>
+</table>
+<p>Schema is applied idempotently on every startup; published migrations are never edited — fixes go forward in new numbered files recorded with name and SHA-256.</p>
+<hr />
+<h2 id="9-api-reference">9. API reference</h2>
+<p>Selected endpoints (the server registers 278 routes):</p>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th>Path</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/health</code></td>
+<td>Health and build version</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/report?task=&lt;id&gt;</code></td>
+<td>Markdown report (same renderer as the email attachment)</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/exploration/findings/export</code></td>
+<td>Findings export (CSV/JSON)</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/settings</code></td>
+<td>Effective global settings, including both notification switches</td>
+</tr>
+<tr>
+<td><code>PUT</code></td>
+<td><code>/api/settings</code></td>
+<td>Update settings; accepts <code>notify_report_email_enabled</code></td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/notify/meta</code></td>
+<td>Channel kinds, secret keys, stats</td>
+</tr>
+<tr>
+<td><code>GET/POST/PUT/DELETE</code></td>
+<td><code>/api/notify/channels</code></td>
+<td>Manage notification channels</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/notify/deliveries</code></td>
+<td>Delivery history and state</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/notify/deliveries/{id}/retry</code></td>
+<td>Manual retry of a failed delivery</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/tasks</code></td>
+<td>Task list (supports <code>company</code> and other filters)</td>
+</tr>
+<tr>
+<td><code>POST</code></td>
+<td><code>/api/tasks</code></td>
+<td>Create a task</td>
+</tr>
+<tr>
+<td><code>GET/PUT</code></td>
+<td><code>/api/tasks/{id}/llm</code></td>
+<td>LLM chain and rotation settings</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/tasks/{id}/goals</code></td>
+<td>Goal management</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/traffic</code></td>
+<td>Captured traffic list</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/traffic/export/har</code></td>
+<td>HAR export</td>
+</tr>
+<tr>
+<td><code>GET</code></td>
+<td><code>/api/intercept/history</code></td>
+<td>Approval audit history</td>
+</tr>
+</tbody>
+</table>
+<p>Authentication is JWT-based; the first visit claims a one-time setup token printed in the startup logs.</p>
+<hr />
+<h2 id="10-installation-and-configuration">10. Installation and configuration</h2>
+<h3 id="101-docker-quick-start">10.1 Docker quick start</h3>
+<pre><code class="language-bash">git clone https://github.com/BaaRai/ARTEX.git
+cd ARTEX
+cp .env.example .env           # set POSTGRES_PASSWORD (and optionally an LLM key)
+docker compose up -d --build
+</code></pre>
+<p>Open <code>http://localhost:8787</code> and claim the setup token:</p>
+<pre><code class="language-bash">docker compose logs artex | grep &quot;Setup token&quot;
+</code></pre>
+<p>The checkout build requires Docker buildx. Bind to all interfaces with <code>ARTEX_BIND_ADDR=0.0.0.0</code> when needed.</p>
+<h3 id="102-build-from-source">10.2 Build from source</h3>
+<pre><code class="language-bash">cd web &amp;&amp; npm ci &amp;&amp; npm run build:static &amp;&amp; cd ..
+cp -r web/out server/webui/dist
+CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
+./start.sh
+</code></pre>
+<p>Only <code>-tags embedui</code> embeds the frontend. The Go module is <code>github.com/Autumn-27/artex</code> and requires Go 1.26.11.</p>
+<h3 id="103-environment-variables">10.3 Environment variables</h3>
+<table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>POSTGRES_USER/PASSWORD/DB</code></td>
+<td>Database connection used by Compose</td>
+</tr>
+<tr>
+<td><code>ANTHROPIC_API_KEY</code>, <code>OPENAI_API_KEY</code></td>
+<td>LLM credentials (also configurable in the UI)</td>
+</tr>
+<tr>
+<td><code>ARTEX_LLM_PROVIDER/MODEL/BASE_URL/PROXY</code></td>
+<td>Default LLM endpoint</td>
+</tr>
+<tr>
+<td><code>ARTEX_SECRET_KEY</code></td>
+<td>Optional 32-byte key for DB secrets; generated at first start if absent</td>
+</tr>
+<tr>
+<td><code>ARTEX_TRUSTED_PROXIES</code></td>
+<td>CIDRs whose <code>X-Forwarded-For</code> the login rate limit trusts</td>
+</tr>
+<tr>
+<td><code>ARTEX_UNTRUSTED_BOUNDARY</code></td>
+<td>Set to <code>0</code> to disable nonce-tagged tool output framing</td>
+</tr>
+<tr>
+<td><code>ARTEX_NOISE_PROFILE</code></td>
+<td><code>quiet</code>, <code>balanced</code>, or <code>aggressive</code> request pacing</td>
+</tr>
+<tr>
+<td><code>ARTEX_TASK_BUDGET_TOKENS/TURNS</code>, <code>ARTEX_INTENT_BUDGET_*</code></td>
+<td>Run budgets</td>
+</tr>
+<tr>
+<td><code>ARTEX_UPDATE_CHECK</code></td>
+<td>Opt-in GitHub release check</td>
+</tr>
+</tbody>
+</table>
+<p>Notification and report-email settings live in the database, not the environment.</p>
+<h3 id="104-first-run-checklist">10.4 First-run checklist</h3>
+<ol>
+<li>Claim the setup token and create the operator account.</li>
+<li>Configure an LLM profile in <strong>System → LLM</strong> (or supply an API key at startup).</li>
+<li>Set the worker count to at least 2 for multi-provider rotation.</li>
+<li>Define company scope / assets for the target.</li>
+<li>Create the email notification channel (§11.4).</li>
+<li>Enable <strong>Email report on completion</strong> in <strong>System → Notifications → Global settings</strong> (on by default).</li>
+</ol>
+<hr />
+<h2 id="11-user-guide">11. User guide</h2>
+<h3 id="111-create-and-run-a-scan-task">11.1 Create and run a scan task</h3>
+<p>Create a task whose goal names an in-scope target, for example <code>Assess http://juiceshop:3000 and report exploitable vulnerabilities</code>. Choose an LLM profile chain, attach scope, and start the task. The planner decomposes the goal; workers run tools; the Tasks and Findings pages update live through the event stream. A task ends when every goal is proven (<code>prove_goal</code>), at which point its status becomes <code>done</code>.</p>
+<h3 id="112-llm-profiles-and-rotation">11.2 LLM profiles and rotation</h3>
+<p>Configure profiles in <strong>System → LLM</strong>. Select several profiles on the task, order them, and enable multi-LLM worker rotation to assign successive intents A, B, A, B across providers. Unbound roles (planner, main agent) keep using the task's current profile.</p>
+<h3 id="113-scope-approvals-and-budgets">11.3 Scope, approvals and budgets</h3>
+<p>Scope rows define the coverage denominator; assets outside scope are not explored. The interception gate can require approval for tool calls, with rules by string, regex, or argv prefix. Budgets and the noise governor constrain cost and target load. All of this is inherited by the base platform — the report-email feature does not bypass it.</p>
+<h3 id="114-configure-the-email-channel">11.4 Configure the email channel</h3>
+<p>In <strong>System → Notifications</strong>:</p>
+<ol>
+<li>Add a channel and choose <strong>Email</strong>.</li>
+<li>Set SMTP host, port, sender (<code>from</code>), and one or more recipients (<code>to</code>).</li>
+<li>Supply username/password if the server requires authentication.</li>
+<li>Tick <strong>Enable TLS</strong> for implicit TLS (port 465). Otherwise the system attempts STARTTLS when advertised; credentials are never sent over an unencrypted connection.</li>
+<li>Choose realtime or digest mode — report emails ignore digest batching, so either works.</li>
+<li>Leave the filter empty to receive reports for all tasks, or set <code>task_ids</code> to restrict which tasks' reports arrive.</li>
+</ol>
+<h3 id="115-view-the-report-and-verify-delivery">11.5 View the report and verify delivery</h3>
+<ul>
+<li>Download: open the task and use the report view, or call <code>GET /api/report?task=&lt;id&gt;</code>.</li>
+<li>Email: after completion, the recipient gets a message titled <code>Penetration Test Report — &lt;task&gt;</code> with <code>artex-report-task-&lt;id&gt;.md</code> attached.</li>
+<li>Verification: <strong>System → Notifications → Deliveries</strong> shows a <code>task_report</code> event with state <code>sent</code>, <code>failed</code>, or a retry delay. The history API is <code>GET /api/notify/deliveries</code>.</li>
+</ul>
+<p>A local mail trap such as Mailpit is sufficient for a lab or demonstration.</p>
+<hr />
+<h2 id="12-source-index-of-changes">12. Source index of changes</h2>
+<table>
+<thead>
+<tr>
+<th>File</th>
+<th>Change</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>notify/notify.go</code></td>
+<td>Added <code>EventTaskReport</code> kind</td>
+</tr>
+<tr>
+<td><code>notify/event.go</code></td>
+<td>Report fields on <code>Snapshot</code>; <code>Attachment</code> type; <code>Subject</code>, <code>BodyText</code>, <code>Attachments</code> on <code>Message</code></td>
+</tr>
+<tr>
+<td><code>notify/channel.go</code></td>
+<td><code>ReportSender</code> optional interface and <code>CanDeliverReport</code> helper</td>
+</tr>
+<tr>
+<td><code>notify/filter.go</code></td>
+<td>Report-only filter branch (severity/vulnclass bypass, task filter retained)</td>
+</tr>
+<tr>
+<td><code>notify/email.go</code></td>
+<td><code>SendReport</code>, multipart MIME construction, base64 part writer, filename sanitizer, 25 MiB attachment cap</td>
+</tr>
+<tr>
+<td><code>db/notification.go</code></td>
+<td><code>NotificationReportEventExists</code>; fan-out skips channels that cannot carry reports</td>
+</tr>
+<tr>
+<td><code>db/notification_delivery.go</code></td>
+<td><code>ClaimReportDeliveries</code>; ordinary claims exclude report events</td>
+</tr>
+<tr>
+<td><code>server/report_build.go</code> <em>(new)</em></td>
+<td><code>Manager.reportMarkdown</code> — shared report renderer</td>
+</tr>
+<tr>
+<td><code>server/report_email.go</code> <em>(new)</em></td>
+<td>Completion hook and pure <code>reportEventSnapshot</code> builder</td>
+</tr>
+<tr>
+<td><code>server/notifier.go</code></td>
+<td><code>stepReports</code>, <code>renderReport</code>, token accounting for reports</td>
+</tr>
+<tr>
+<td><code>server/manager.go</code></td>
+<td>Hook calls from both terminal-status setters</td>
+</tr>
+<tr>
+<td><code>server/server.go</code></td>
+<td><code>getReport</code> uses the shared builder; settings GET/PUT for the new switch</td>
+</tr>
+<tr>
+<td><code>web/src/lib/types.ts</code></td>
+<td><code>notify_report_email_enabled</code> in the <code>Settings</code> type</td>
+</tr>
+<tr>
+<td><code>web/src/app/(main)/system/notify/page.tsx</code></td>
+<td>New switch in Global settings</td>
+</tr>
+<tr>
+<td>Tests</td>
+<td><code>notify/report_test.go</code>, <code>notify/email_attachment_test.go</code>, <code>server/report_email_test.go</code></td>
+</tr>
+<tr>
+<td>Docs</td>
+<td><code>docs/report-email.md</code>, <code>README.md</code>, <code>CHANGELOG.md</code></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="13-testing-and-verification">13. Testing and verification</h2>
+<h3 id="131-tests-added">13.1 Tests added</h3>
+<table>
+<thead>
+<tr>
+<th>Test</th>
+<th>What it checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>TestReportEventIgnoresSeverityAndVulnclassFilters</code></td>
+<td>Reports bypass severity/class filters; finding events still obey them</td>
+</tr>
+<tr>
+<td><code>TestReportEventRespectsTaskFilter</code></td>
+<td>Task-scoped channels only receive their own reports</td>
+</tr>
+<tr>
+<td><code>TestOnlyAttachmentCapableChannelsCanDeliverReports</code></td>
+<td>Only SMTP can deliver report deliveries</td>
+</tr>
+<tr>
+<td><code>TestEmailReportHasMultipartAttachment</code></td>
+<td>MIME structure, decoded subject, body, and byte-exact attached Markdown</td>
+</tr>
+<tr>
+<td><code>TestEmailRejectsOversizedAttachment</code></td>
+<td>25 MiB guard</td>
+</tr>
+<tr>
+<td><code>TestEmailSanitizesAttachmentFilename</code></td>
+<td>Header-injection and path separators removed</td>
+</tr>
+<tr>
+<td><code>TestReportEventSnapshotCarriesReport</code></td>
+<td>Kind, task ID, filename, title sanitization, summary, verbatim markdown</td>
+</tr>
+<tr>
+<td><code>TestReportEventSnapshotKeepsLargeReport</code></td>
+<td>No truncation of large reports</td>
+</tr>
+<tr>
+<td><code>TestRenderReportBuildsAttachmentMessage</code></td>
+<td>Snapshot → message with one item, subject, attachment, body, home URL</td>
+</tr>
+</tbody>
+</table>
+<h3 id="132-commands-executed">13.2 Commands executed</h3>
+<pre><code class="language-bash">go build ./...                                   # passes
+go test ./notify ./server ./db ./report          # all pass
+go vet ./notify ./db ./server ./report           # clean
+gofmt -w &lt;all changed Go files&gt;                  # formatting applied
+</code></pre>
+<p>Actual results:</p>
+<pre><code>ok   github.com/Autumn-27/artex/notify   3.474s
+ok   github.com/Autumn-27/artex/server  22.140s
+ok   github.com/Autumn-27/artex/db       0.071s
+ok   github.com/Autumn-27/artex/report   (cached)
+</code></pre>
+<h3 id="133-test-limitations">13.3 Test limitations</h3>
+<p>No live PostgreSQL or SMTP server was available in the development environment, so the end-to-end path (real task completion → real SMTP delivery) was not exercised here. The package-level tests cover the pure and adapter logic; the integration points are the existing, already-tested fan-out/claim/state machine. The frontend change was not compiled because <code>web/node_modules</code> was not installed; it is a small, self-contained React/TypeScript edit.</p>
+<hr />
+<h2 id="14-evaluation-plan-for-the-final-year-project">14. Evaluation plan for the final year project</h2>
+<h3 id="141-laboratory-setup">14.1 Laboratory setup</h3>
+<ul>
+<li><strong>Target:</strong> an intentionally vulnerable application (e.g. OWASP Juice Shop or DVWA) on an isolated network, with documented known vulnerabilities.</li>
+<li><strong>Platform:</strong> ARTEX in Docker Compose on the same host, with an LLM profile configured.</li>
+<li><strong>Mail sink:</strong> Mailpit (or similar local SMTP trap) to capture delivered messages.</li>
+<li><strong>Baseline:</strong> the same scan performed manually with one scanner, to compare discovery and reporting effort.</li>
+</ul>
+<h3 id="142-metrics">14.2 Metrics</h3>
+<table>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Definition</th>
+<th>How to measure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Detection rate</td>
+<td>Known vulnerabilities discovered ÷ known vulnerabilities present</td>
+<td>Compare findings against the lab app's documented vulnerability list</td>
+</tr>
+<tr>
+<td>False-positive rate</td>
+<td>Unconfirmed/incorrect findings ÷ all findings</td>
+<td>Manual triage of each finding and its bound evidence</td>
+</tr>
+<tr>
+<td>Evidence coverage</td>
+<td>Findings with verified bound traffic ÷ all findings</td>
+<td>Findings API / proof verification</td>
+</tr>
+<tr>
+<td>Report fidelity</td>
+<td>Textual equality between downloaded and attached report</td>
+<td>Hash both artifacts after a completed task</td>
+</tr>
+<tr>
+<td>Delivery success</td>
+<td>Report emails delivered ÷ completed tasks</td>
+<td>Delivery-history API and mail trap</td>
+</tr>
+<tr>
+<td>Delivery latency</td>
+<td>Time from task <code>done</code> to email receipt</td>
+<td>Task completion timestamp vs. mail timestamp</td>
+</tr>
+<tr>
+<td>Retry behaviour</td>
+<td>Outcome under an induced SMTP failure</td>
+<td>Point channel at a dead port; inspect attempts and final state</td>
+</tr>
+</tbody>
+</table>
+<h3 id="143-experimental-procedure">14.3 Experimental procedure</h3>
+<ol>
+<li>Deploy the lab target and ARTEX; configure scope to the target only.</li>
+<li>Configure the email channel to the mail trap; enable report emails.</li>
+<li>Run the same goal three times to account for agent nondeterminism.</li>
+<li>For each run, record findings, verify evidence, download the report, and capture the email.</li>
+<li>Compare downloaded and attached reports byte-for-byte.</li>
+<li>Induce a delivery failure and confirm retry/backoff and the final <code>failed</code> state without the task being affected.</li>
+<li>Tabulate metrics and discuss threats to validity.</li>
+</ol>
+<h3 id="144-threats-to-validity">14.4 Threats to validity</h3>
+<ul>
+<li>LLM output is nondeterministic; repeat runs and report ranges rather than single values.</li>
+<li>The lab app is not representative of all vulnerability classes; state this explicitly.</li>
+<li>Detection depends on the installed scanner toolchain and the LLM profile; record both.</li>
+<li>Email delivery depends on the local mail server; the failure-path test uses a controlled dead endpoint.</li>
+</ul>
+<hr />
+<h2 id="15-security-considerations">15. Security considerations</h2>
+<ul>
+<li>The report may contain sensitive PoC data. The email channel should point to a trusted mail server; STARTTLS/implicit TLS is enforced before credentials are sent.</li>
+<li>SMTP host, port, and TLS settings are "destination keys": changing them requires re-affirming the password, preventing credential redirection through a config edit.</li>
+<li>Attachment filenames are sanitized and subjects are checked for line breaks to prevent header injection.</li>
+<li>Reports are frozen in the event at completion; later edits to findings cannot rewrite what was emailed.</li>
+<li>The notification fan-out respects task filters, so a channel scoped to one engagement does not leak another engagement's report.</li>
+<li>All existing platform controls (scope, approvals, untrusted-output framing, secrets encryption) remain active; the new feature only reads data the platform already renders to authenticated users.</li>
+</ul>
+<hr />
+<h2 id="16-limitations-and-future-work">16. Limitations and future work</h2>
+<ol>
+<li><strong>Markdown only.</strong> The attachment is a <code>.md</code> file; many stakeholders would prefer PDF or HTML. The <code>notify.Attachment</code> interface already supports arbitrary bytes, so a renderer can be added without changing the delivery path.</li>
+<li><strong>Global recipients.</strong> Recipients come from the channel configuration, not from the task. Per-task recipient lists would suit multi-team engagements.</li>
+<li><strong>Successful completion only.</strong> Reports are sent for <code>done</code> tasks, not for <code>timeout</code> or <code>failed</code> tasks; partial reports on timeout could be useful.</li>
+<li><strong>No scheduling.</strong> The platform has a scheduler for triggers, but recurring "scan every night and mail the report" is not wired up.</li>
+<li><strong>Frontend not compiled in this environment.</strong> A build with <code>npm ci &amp;&amp; npm run build</code> should be run before deployment.</li>
+<li><strong>No live end-to-end test.</strong> Recommended as the final validation step in the evaluation plan.</li>
+</ol>
+<hr />
+<h2 id="17-conclusion">17. Conclusion</h2>
+<p>VERA demonstrates a complete, self-hosted pipeline for autonomous security testing: built on ARTEX, it scans an in-scope target with real tools, records evidence, writes a Markdown report, and automatically emails that report when the task completes. The implementation deliberately reuses existing subsystems — the report renderer, the notification event/delivery engine, and the SMTP adapter — so the new behaviour inherits their reliability, auditability, and security properties. The added tests and the evaluation plan provide a basis for both a defensible final year project submission and further work such as PDF reports or scheduled delivery.</p>
+<hr />
+<h2 id="18-references">18. References</h2>
+<ol>
+<li>ARTEX README — <code>README.md</code> (project overview, features, installation).</li>
+<li>ARTEX architecture companion — <code>docs/ARCHITECTURE.md</code>.</li>
+<li>Report-email feature guide — <code>docs/report-email.md</code>.</li>
+<li>Operations guide — <code>docs/OPS.md</code>.</li>
+<li>Vulnerability traffic evidence — <code>docs/vulnerability-traffic-evidence.md</code>.</li>
+<li>Source code: <code>agent/</code>, <code>server/</code>, <code>db/</code>, <code>traffic/</code>, <code>notify/</code>, <code>report/</code>, <code>web/</code>.</li>
+<li><code>go.mod</code> — module <code>github.com/Autumn-27/artex</code>, Go 1.26.11.</li>
+<li><code>CHANGELOG.md</code> — <code>[Unreleased]</code> entry for the completion-report email feature.</li>
+</ol>
+<hr />
+<h2 id="appendix-a-glossary">Appendix A — Glossary</h2>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Asset graph</td>
+<td>Shared source of truth for domains, IPs, services, apps, and endpoints</td>
+</tr>
+<tr>
+<td>Exploration graph</td>
+<td>Per-task graph of goals, intents, facts, findings, hints and their edges</td>
+</tr>
+<tr>
+<td>Anchor</td>
+<td>Link between an exploration node and an asset</td>
+</tr>
+<tr>
+<td>Intent</td>
+<td>One unit of work claimed and executed by a worker</td>
+</tr>
+<tr>
+<td>Planner</td>
+<td>Agent that judges goals and dispatches intents</td>
+</tr>
+<tr>
+<td>Worker</td>
+<td>Agent that executes a single intent with real tools</td>
+</tr>
+<tr>
+<td><code>prove_goal</code></td>
+<td>Tool that marks a goal met when evidence supports it</td>
+</tr>
+<tr>
+<td>Finding</td>
+<td>Confirmed vulnerability with severity, class, proof and evidence</td>
+</tr>
+<tr>
+<td>MITM proxy</td>
+<td>Recording proxy that captures target traffic for evidence</td>
+</tr>
+<tr>
+<td>Fan-out</td>
+<td>Expansion of one event into one delivery per eligible channel</td>
+</tr>
+<tr>
+<td>Digest</td>
+<td>Mode that batches several findings into one message</td>
+</tr>
+<tr>
+<td>Report event</td>
+<td><code>task_report</code> notification carrying the completed Markdown report</td>
+</tr>
+<tr>
+<td>Lease</td>
+<td>Time-limited ownership of a delivery row during sending</td>
+</tr>
+</tbody>
+</table>
+<h2 id="appendix-b-quick-command-reference">Appendix B — Quick command reference</h2>
+<pre><code class="language-bash"># Start the platform
+docker compose up -d --build
+docker compose logs artex | grep &quot;Setup token&quot;
+
+# Run the Go checks
+go build ./...
+go test ./notify ./server ./db ./report
+go vet ./notify ./db ./server ./report
+
+# Source build with embedded UI
+cd web &amp;&amp; npm ci &amp;&amp; npm run build:static &amp;&amp; cd ..
+cp -r web/out server/webui/dist
+CGO_ENABLED=0 go build -tags embedui -o artex ./cmd/artex
+./start.sh
+
+# Useful API calls
+curl -H &quot;Authorization: Bearer $TOKEN&quot; localhost:8787/api/report?task=1
+curl -H &quot;Authorization: Bearer $TOKEN&quot; localhost:8787/api/notify/deliveries
+curl -X PUT -H &quot;Authorization: Bearer $TOKEN&quot; -H 'Content-Type: application/json' \
+  -d '{&quot;notify_report_email_enabled&quot;:true}' localhost:8787/api/settings
+</code></pre></body></html>
